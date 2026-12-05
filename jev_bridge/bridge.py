@@ -19,39 +19,7 @@ from .vision import locate as vision_locate
 from .vision import screenshot as vision_screenshot
 
 
-SHIM_JS = r'''
-(() => {
-  let promoted = 0;
-  const inputs = document.querySelectorAll('input[type=radio],input[type=checkbox]');
-  for (const input of inputs) {
-    const r = input.getBoundingClientRect();
-    if (r.width >= 4 && r.height >= 4) continue;
-    let target = (input.labels && input.labels[0]) || input.closest('label');
-    if (!target && input.id) {
-      try { target = document.querySelector('label[for="' + CSS.escape(input.id) + '"]'); } catch (e) { target = null; }
-    }
-    if (!target) {
-      let p = input.parentElement;
-      while (p && p !== document.body) {
-        const pr = p.getBoundingClientRect();
-        if (pr.width >= 8 && pr.height >= 8) { target = p; break; }
-        p = p.parentElement;
-      }
-    }
-    if (!target) continue;
-    const role = input.type === 'checkbox' ? 'checkbox' : 'radio';
-    if (!target.getAttribute('role')) target.setAttribute('role', role);
-    const checked = input.checked ? 'true' : 'false';
-    if (target.getAttribute('aria-checked') !== checked) target.setAttribute('aria-checked', checked);
-    const name = input.getAttribute('aria-label') || input.getAttribute('title') || '';
-    if (name && !target.getAttribute('aria-label')) target.setAttribute('aria-label', name);
-    const key = input.id || input.name || '';
-    if (target.getAttribute('data-jev-input') !== key) target.setAttribute('data-jev-input', key);
-    promoted++;
-  }
-  return promoted;
-})()
-'''
+SHIM_JS = Path(__file__).with_name("shim.js").read_text(encoding="utf-8")
 
 
 @dataclass
@@ -222,9 +190,28 @@ class Bridge:
         fast_agent.field_text = fast_field_text
         fast_agent.MAX_STEPS = max(fast_agent.MAX_STEPS, self.fast_budget * self.max_rounds + 10)
         agent = Agent(self.url, self.goal)
+        self._focus_tab(agent)
         self._wait_for_content(agent, timeout=8.0)
+        self._focus_tab(agent)
         self._quiesce(agent)
         return agent
+
+    def _focus_tab(self, agent: Any) -> None:
+        """Keep the working tab in front; never leave the user on another tab."""
+        target = getattr(getattr(agent, "browser", None), "target", None)
+        if not target:
+            return
+        try:
+            agent.browser.call("Target.activateTarget", targetId=target)
+            return
+        except Exception:
+            pass
+        try:
+            from browser_harness.helpers import cdp
+
+            cdp("Target.activateTarget", targetId=target)
+        except Exception:
+            self._emit("warn", reason="could not focus the working tab")
 
     def _quiesce(self, agent: Any) -> None:
         """Stop animations and transitions so a decision is still valid when it lands."""
@@ -308,6 +295,7 @@ class Bridge:
             ):
                 self._emit("low_confidence", choice=choice, confidence=confidence, threshold=self.min_confidence)
                 break
+            before_fp = (agent.state.get("page") or {}).get("fingerprint")
             try:
                 agent.command("act", {"fingerprint": agent.state["page"]["fingerprint"]})
             except Exception as exc:
@@ -352,6 +340,25 @@ class Bridge:
                     action=last.get("action", ""),
                     ms=agent.state.get("elapsed_ms"),
                 )
+            entry = history[-1] if history else {}
+            if (
+                entry.get("kind") == "click"
+                and entry.get("page_changed") is False
+                and agent.state.get("status") not in {"done", "blocked"}
+            ):
+                label = str(entry.get("action") or "")
+                self._emit("click_no_effect", label=label[:60])
+                self._settle(agent, 4.0)
+                if (agent.state.get("page") or {}).get("fingerprint") == before_fp:
+                    for attempt in (1, 2):
+                        if not self._retry_click(label, agent.state.get("page") or {}):
+                            break
+                        self._emit("retry_click", label=label[:60], attempt=attempt)
+                        time.sleep(0.4 * attempt)
+                        self._settle(agent, 3.0)
+                        if (agent.state.get("page") or {}).get("fingerprint") != before_fp:
+                            self._emit("retry_worked", label=label[:60])
+                            break
         self._timings["pump_ms"] += int((time.perf_counter() - started) * 1000)
 
     def _pump_generator(self, budget: int) -> None:
@@ -421,6 +428,34 @@ class Bridge:
             return TakeoverResult(False, type(exc).__name__ + ": " + str(exc))
         finally:
             self._timings["takeover_ms"] += int((time.perf_counter() - started) * 1000)
+
+    def _settle(self, agent: Any, timeout: float) -> bool:
+        """Wait for a slow or still-rendering page to finish before judging it."""
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            try:
+                ready = agent.browser.evaluate("document.readyState")
+            except Exception:
+                ready = None
+            page = agent.state.get("page") or {}
+            has_content = bool(page.get("actions") or (page.get("text") or "").strip())
+            if ready == "complete" and has_content:
+                return True
+            time.sleep(0.25)
+            try:
+                agent.state["page"] = agent.browser.observe(screenshot=getattr(agent, "screenshots", False))
+            except Exception:
+                pass
+        return False
+
+    def _retry_click(self, label: str, page: dict) -> bool:
+        action = next(
+            (a for a in (page.get("actions") or []) if str(a.get("label")) == label and a.get("kind") == "click"),
+            None,
+        )
+        if action is None:
+            return False
+        return self._force_click(str(action.get("id")), page)
 
     def _force_click(self, choice: str, page: dict) -> bool:
         """Click the observed node directly when geometry keeps going stale."""

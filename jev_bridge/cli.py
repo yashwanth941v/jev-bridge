@@ -48,6 +48,12 @@ def _print_event(event: dict) -> None:
         print("  handing over: " + "; ".join(event.get("missing") or [])[:200])
     elif kind == "takeover_done":
         print("  handed back: done={}  {}".format(event.get("done"), str(event.get("note") or "")[:140]))
+    elif kind == "click_no_effect":
+        print("  click had no effect: {}; waiting for the page".format(event.get("label")))
+    elif kind == "retry_click":
+        print("  retrying the same element (attempt {})".format(event.get("attempt")))
+    elif kind == "retry_worked":
+        print("  retry worked")
     elif kind == "vision_click":
         print("  vision: clicked {} at {},{} (conf {:.2f}, {} ms)".format(event.get("label"), event.get("x"), event.get("y"), event.get("confidence") or 0, event.get("ms")))
     elif kind == "low_confidence":
