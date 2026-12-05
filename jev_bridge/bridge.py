@@ -19,6 +19,39 @@ from .vision import locate as vision_locate
 from .vision import screenshot as vision_screenshot
 
 
+SHIM_JS = r'''
+(() => {
+  let promoted = 0;
+  const inputs = document.querySelectorAll('input[type=radio],input[type=checkbox]');
+  for (const input of inputs) {
+    const r = input.getBoundingClientRect();
+    if (r.width >= 4 && r.height >= 4) continue;
+    let target = (input.labels && input.labels[0]) || input.closest('label');
+    if (!target && input.id) {
+      try { target = document.querySelector('label[for="' + CSS.escape(input.id) + '"]'); } catch (e) { target = null; }
+    }
+    if (!target) {
+      let p = input.parentElement;
+      while (p && p !== document.body) {
+        const pr = p.getBoundingClientRect();
+        if (pr.width >= 8 && pr.height >= 8) { target = p; break; }
+        p = p.parentElement;
+      }
+    }
+    if (!target) continue;
+    const role = input.type === 'checkbox' ? 'checkbox' : 'radio';
+    if (!target.getAttribute('role')) target.setAttribute('role', role);
+    target.setAttribute('aria-checked', input.checked ? 'true' : 'false');
+    const name = input.getAttribute('aria-label') || input.getAttribute('title') || '';
+    if (name && !target.getAttribute('aria-label')) target.setAttribute('aria-label', name);
+    target.setAttribute('data-jev-input', input.id || input.name || '');
+    promoted++;
+  }
+  return promoted;
+})()
+'''
+
+
 @dataclass
 class Result:
     passed: bool
@@ -148,6 +181,13 @@ class Bridge:
         return self._finish(self._result(False, rounds, "round budget exhausted", verification))
 
     def observe(self) -> Observation:
+        browser = getattr(self.agent, "browser", None)
+        if browser is not None and hasattr(browser, "evaluate"):
+            try:
+                browser.evaluate(SHIM_JS)
+                self.agent.state["page"] = browser.observe(screenshot=getattr(self.agent, "screenshots", False))
+            except Exception:
+                pass
         return Observation.from_snapshot(self.agent.snapshot())
 
     # --- fast driver -----------------------------------------------------
@@ -225,6 +265,11 @@ class Bridge:
             status = agent.state.get("status")
             if status in {"done", "blocked"}:
                 break
+            try:
+                if hasattr(agent.browser, "evaluate"):
+                    agent.browser.evaluate(SHIM_JS)
+            except Exception:
+                pass
             try:
                 agent.command("predict")
             except Exception as exc:
