@@ -1,0 +1,25 @@
+[project]
+name = "jev-bridge"
+version = "0.1.0"
+description = "Jev drives the browser, your LLM supervises, your agent takes over."
+requires-python = ">=3.12"
+dependencies = [
+  "httpx[http2]>=0.28,<1",
+  "jev-ultrafast @ git+https://github.com/browser-use/jev-ultrafast",
+]
+
+[project.scripts]
+jev-bridge = "jev_bridge.cli:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.metadata]
+allow-direct-references = true
+
+[tool.hatch.build.targets.wheel]
+packages = ["jev_bridge"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
