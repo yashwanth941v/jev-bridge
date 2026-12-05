@@ -41,10 +41,12 @@ SHIM_JS = r'''
     if (!target) continue;
     const role = input.type === 'checkbox' ? 'checkbox' : 'radio';
     if (!target.getAttribute('role')) target.setAttribute('role', role);
-    target.setAttribute('aria-checked', input.checked ? 'true' : 'false');
+    const checked = input.checked ? 'true' : 'false';
+    if (target.getAttribute('aria-checked') !== checked) target.setAttribute('aria-checked', checked);
     const name = input.getAttribute('aria-label') || input.getAttribute('title') || '';
     if (name && !target.getAttribute('aria-label')) target.setAttribute('aria-label', name);
-    target.setAttribute('data-jev-input', input.id || input.name || '');
+    const key = input.id || input.name || '';
+    if (target.getAttribute('data-jev-input') !== key) target.setAttribute('data-jev-input', key);
     promoted++;
   }
   return promoted;
@@ -128,6 +130,7 @@ class Bridge:
         self.on_event = on_event
         self.vision_takeover = vision_actor(llm, self._typesafe_key) if (self.vision_enabled and llm is not None) else None
         self._vision_used = False
+        self._forced: set[str] = set()
         self.agent = agent
         self._log: list[dict] = []
         self._usage: dict = {}
@@ -145,6 +148,7 @@ class Bridge:
         for rounds in range(1, self.max_rounds + 1):
             self._emit("round", round=rounds, budget=self.fast_budget)
             self._vision_used = False
+            self._forced = set()
             corrections = 0
             while True:
                 self._pump(self.fast_budget)
@@ -309,6 +313,17 @@ class Bridge:
             except Exception as exc:
                 if type(exc).__name__ == "StalePage":
                     stale_count += 1
+                    choice = str(decision.get("choice"))
+                    if stale_count >= 2 and choice not in self._forced and self._force_click(choice, agent.state.get("page") or {}):
+                        self._forced.add(choice)
+                        stale_count = 0
+                        acted += 1
+                        self._emit("force_click", choice=choice, reason="the page kept moving under the pointer")
+                        try:
+                            agent.state["page"] = agent.browser.observe(screenshot=getattr(agent, "screenshots", False))
+                        except Exception:
+                            pass
+                        continue
                     if stale_count >= 6:
                         if self.vision_enabled and not self._vision_used and self._vision_click(decision, agent.state.get("page") or {}):
                             self._vision_used = True
@@ -406,6 +421,26 @@ class Bridge:
             return TakeoverResult(False, type(exc).__name__ + ": " + str(exc))
         finally:
             self._timings["takeover_ms"] += int((time.perf_counter() - started) * 1000)
+
+    def _force_click(self, choice: str, page: dict) -> bool:
+        """Click the observed node directly when geometry keeps going stale."""
+        action = next((a for a in (page.get("actions") or []) if str(a.get("id")) == str(choice)), None)
+        if action is None or action.get("kind") != "click":
+            return False
+        node = action.get("node")
+        if not isinstance(node, int):
+            return False
+        js = (
+            "(id => { const c = window.__jevFast; const e = c && c.nodes.get(id);"
+            " if (!e || !e.isConnected) return false;"
+            " if (e.matches(':disabled') || e.closest('[aria-disabled=true],[inert]')) return false;"
+            " if (!e.checkVisibility({checkOpacity:true,checkVisibilityCSS:true})) return false;"
+            " e.click(); return true; })(" + str(node) + ")"
+        )
+        try:
+            return bool(self.agent.browser.evaluate(js))
+        except Exception:
+            return False
 
     def _screenshot(self) -> dict | None:
         browser = getattr(self.agent, "browser", None)
