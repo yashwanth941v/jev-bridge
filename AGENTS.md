@@ -33,45 +33,38 @@ Keep .env out of git; it is already ignored.
 
 ## 4. Browser
 
-A browser must listen on http://127.0.0.1:9222. Two ways:
+The tool needs a Chromium it can debug. Test it with:
 
-- Let install.sh start one for you.
-- If the person's browser is already open without a debug port, ask them to quit
-  it, then start it with:  --remote-debugging-port=9222
+    ./.venv/bin/python -c "from jev_bridge.browser_boot import browser_reachable; from jev_bridge.config import Settings, load_env; load_env(); print(browser_reachable(Settings.from_env()))"
 
-On macOS: open -a Helium --args --remote-debugging-port=9222
-Use whichever browser is installed.
+On macOS with Chrome 136 or newer, a person must enable it once by hand:
+
+1. Open chrome://inspect/#remote-debugging in Chrome.
+2. Tick "Enable remote debugging".
+3. Nothing else. The tool reads the port Chrome writes to
+   ~/Library/Application Support/Google/Chrome/DevToolsActivePort.
+
+Do not pass --remote-debugging-port to the default Chrome profile: Chrome 136+
+ignores it, and the browser will start without a debug port.
+
+For Helium, Chromium, Brave or Edge, launching with
+--remote-debugging-port=9222 does work, and the tool checks that port first.
+install.sh tries this automatically.
 
 ## 5. Verify
 
     ./.venv/bin/jev-bridge doctor
     ./.venv/bin/python -m pytest -q
     ./.venv/bin/jev-bridge run --url "https://example.com" \
-      --goal "Open the More information link and stop when the IANA page is visible."
+      --goal "Stop when the page title is Example Domain."
 
 The last command must exit 0 and print "passed": true. If not, read the newest
 file in artifacts/ before changing anything.
 
-## 6. Common failures
+## 6. Register it as a tool (recommended)
 
-- "uv is required": install uv, re-run install.sh.
-- "daemon default didn't come up": nothing is listening on 9222. Start a browser.
-- "Operation not permitted ... DevToolsActivePort": macOS privacy blocked the
-  profile read. Start the browser with an explicit --remote-debugging-port.
-- Model HTTP 401/403: wrong key, or a free model that only works inside its own
-  client. Use a paid model or a different provider.
-- Model HTTP 400 with reasoning errors: set SUPERVISOR_THINKING=disabled.
-
-## Rules
-
-- Never commit .env or print keys back to the person.
-- Do not trust a run's "done" without the verifier's "passed": true.
-- If a task is slow, prefer raising --budget over lowering the safety checks.
-
-## 7. Register it as a tool (recommended)
-
-So the person never runs commands, register the MCP server in their OpenCode
-config under mcp.servers:
+So the person never runs commands, add this to their OpenCode config under
+mcp.servers:
 
     "jev-bridge": {
       "type": "local",
@@ -85,9 +78,20 @@ The 600000 ms timeout is required; the default is 5 seconds and kills real tasks
 Restart the app after editing. Then use complete_web_task and check_setup instead
 of the CLI, and do not drive the browser yourself.
 
-## 8. If the browser is already open
+## 7. Common failures
 
-The tool starts a Chromium when none is listening, but it cannot add a debug
-port to an already running browser. When it reports that, ask the user for
-permission, quit the browser (macOS: osascript -e 'quit app "Helium"'), then call
-complete_web_task again. It will relaunch with the port.
+- "uv is required": install uv, re-run install.sh.
+- "daemon default didn't come up": no Chromium is debuggable. Do section 4.
+- "Operation not permitted ... DevToolsActivePort": macOS privacy blocked the
+  file read. Start the browser with an explicit --user-data-dir instead.
+- Model HTTP 401/403: wrong key, or a free model only usable inside its own
+  client. Use a paid model or another provider.
+- Model HTTP 400 about reasoning: set SUPERVISOR_THINKING=disabled.
+- A click seems to do nothing: the bridge now waits for load and retries twice;
+  if it still fails, the page is genuinely not responding to that element.
+
+## Rules
+
+- Never commit .env or print keys back to the person.
+- Do not trust a run's "done" without the verifier's "passed": true.
+- Write goals as a finish line, never as a method. Do not tell it to scroll.

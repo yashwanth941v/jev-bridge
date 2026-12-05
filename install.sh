@@ -23,9 +23,14 @@ if [ ! -f .env ]; then
   echo "env: created .env from the example"
 fi
 
-port=${BROWSER_PORT:-9222}
-
-listening() { curl -s --max-time 2 "http://127.0.0.1:$port/json/version" >/dev/null 2>&1; }
+reachable() {
+  ./.venv/bin/python - <<'PY' >/dev/null 2>&1
+from jev_bridge.browser_boot import browser_reachable
+from jev_bridge.config import Settings, load_env
+load_env()
+raise SystemExit(0 if browser_reachable(Settings.from_env()).get("reachable") else 1)
+PY
+}
 
 find_app() {
   for name in Helium "Google Chrome" Chromium "Google Chrome Canary" "Brave Browser" "Microsoft Edge"; do
@@ -34,27 +39,25 @@ find_app() {
   done
 }
 
-app=$(find_app)
-if listening; then
-  echo "browser: already listening on port $port"
-elif [ "$(uname)" = "Darwin" ] && [ -n "$app" ]; then
-  if pgrep -x "$app" >/dev/null 2>&1; then
-    echo "browser: $app is already open without a debug port."
-    echo "         quit it, then run this script again, or start it with --remote-debugging-port=$port"
-  else
-    echo "browser: starting $app with a debug port on $port"
-    open -a "$app" --args --remote-debugging-port="$port" >/dev/null 2>&1 || true
-    for _ in 1 2 3 4 5 6 7 8 9 10; do listening && break; sleep 1; done
-    listening && echo "browser: connected" || echo "browser: did not come up; open it with --remote-debugging-port=$port"
-  fi
+if reachable; then
+  echo "browser: connected"
 else
-  echo "browser: nothing found on port $port."
-  echo "         start Chrome, Helium, Chromium, Brave or Edge with --remote-debugging-port=$port"
-fi
-
-if ! grep -q '^BROWSER_CDP_URL=' .env 2>/dev/null; then
-  echo "" >> .env
-  echo "BROWSER_CDP_URL=http://127.0.0.1:$port" >> .env
+  app=$(find_app)
+  if [ -n "$app" ]; then
+    echo "browser: trying to start $app with a debug port"
+    open -a "$app" --args --remote-debugging-port=9222 >/dev/null 2>&1 || true
+    for _ in 1 2 3 4 5 6 7 8; do sleep 1; reachable && break; done
+  fi
+  if reachable; then
+    echo "browser: connected"
+  else
+    echo "browser: not connected."
+    echo "On Chrome 136 or newer, remote debugging is a one-time human switch:"
+    echo "  1. open chrome://inspect/#remote-debugging"
+    echo "  2. tick 'Enable remote debugging'"
+    echo "Then run: ./.venv/bin/jev-bridge doctor"
+    open "chrome://inspect/#remote-debugging" 2>/dev/null || true
+  fi
 fi
 
 echo ""
