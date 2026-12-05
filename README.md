@@ -32,6 +32,20 @@ not connected, run:
 
 and allow remote debugging in Chrome when it asks.
 
+## Install with your agent
+
+Paste this into Claude Code, Codex, Cursor or OpenCode:
+
+    Clone https://github.com/yashwanth941v/jev-bridge.git, read AGENTS.md, and set
+    the whole thing up for me: install the dependencies, ask me for the three API
+    keys, start a Chromium with remote debugging, run the doctor and the example
+    task, and fix anything that fails. Do not commit my keys.
+
+Nothing else needs installing by hand. browser-harness, the piece that clicks
+and types, is pulled in automatically as a dependency of jev-ultrafast. The only
+external requirements are uv (the script tells the agent how to install it) and
+a Chromium browser.
+
 ## Run
 
     jev-bridge run \
