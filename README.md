@@ -252,3 +252,25 @@ and the tests.
 
 jev-bridge. The directory is ~/jev-bridge, the import is jev_bridge, and the
 command is jev-bridge. Nothing is installed globally; the venv holds it.
+
+## Use it as a tool (no commands)
+
+Register the MCP server once, then just ask your agent for the task. Add this to
+your OpenCode config under mcp.servers (or let your agent add it):
+
+    "jev-bridge": {
+      "type": "local",
+      "command": ["/absolute/path/to/jev-bridge/.venv/bin/python", "-m", "jev_bridge.mcp_server"],
+      "cwd": "/absolute/path/to/jev-bridge",
+      "enabled": true,
+      "timeout": 600000
+    }
+
+Restart the app once. The agent then gets two tools: check_setup and
+complete_web_task. Say "open X and do Y" and it calls them.
+
+The timeout matters: the default MCP request timeout is 5 seconds, which kills
+any real task. Set it to 600000 ms per server as above.
+
+The tool returns passed, reason, evidence, cost and the artifact path, so the
+agent can tell you honestly whether it worked.

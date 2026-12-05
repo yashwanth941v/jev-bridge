@@ -67,3 +67,20 @@ file in artifacts/ before changing anything.
 - Never commit .env or print keys back to the person.
 - Do not trust a run's "done" without the verifier's "passed": true.
 - If a task is slow, prefer raising --budget over lowering the safety checks.
+
+## 7. Register it as a tool (recommended)
+
+So the person never runs commands, register the MCP server in their OpenCode
+config under mcp.servers:
+
+    "jev-bridge": {
+      "type": "local",
+      "command": ["<project>/.venv/bin/python", "-m", "jev_bridge.mcp_server"],
+      "cwd": "<project>",
+      "enabled": true,
+      "timeout": 600000
+    }
+
+The 600000 ms timeout is required; the default is 5 seconds and kills real tasks.
+Restart the app after editing. Then use complete_web_task and check_setup instead
+of the CLI, and do not drive the browser yourself.
