@@ -163,11 +163,54 @@ class Bridge:
         settings = Settings.from_env()
         if settings.cdp_url:
             os.environ.setdefault("BU_CDP_URL", settings.cdp_url)
+        from .browser_boot import discover_ws, ensure_browser
+
+        if not settings.cdp_url:
+            ws = discover_ws()
+            if ws:
+                os.environ.setdefault("BU_CDP_WS", ws)
+
+        state = ensure_browser(settings)
+        if not state.get("reachable"):
+            raise RuntimeError("browser not reachable: " + str(state.get("start") or state))
         from .text import field_text as fast_field_text
 
         fast_agent.field_text = fast_field_text
         fast_agent.MAX_STEPS = max(fast_agent.MAX_STEPS, self.fast_budget * self.max_rounds + 10)
-        return Agent(self.url, self.goal)
+        agent = Agent(self.url, self.goal)
+        self._wait_for_content(agent, timeout=8.0)
+        self._quiesce(agent)
+        return agent
+
+    def _quiesce(self, agent: Any) -> None:
+        """Stop animations and transitions so a decision is still valid when it lands."""
+        css = (
+            "*,*::before,*::after{animation-play-state:paused!important;"
+            "animation-delay:0s!important;transition:none!important;"
+            "scroll-behavior:auto!important;caret-color:transparent!important}"
+        )
+        try:
+            agent.browser.evaluate(
+                "(() => { if (window.__jevQuiet) return true; window.__jevQuiet = true;"
+                " const s = document.createElement('style'); s.id = '__jevQuiet';"
+                " s.textContent = " + repr(css) + "; (document.head || document.documentElement).appendChild(s);"
+                " return true; })()"
+            )
+        except Exception as exc:
+            self._emit("warn", reason="could not freeze animations: " + type(exc).__name__)
+
+    def _wait_for_content(self, agent: Any, *, timeout: float) -> None:
+        """Single-page apps finish painting after readyState is complete."""
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            page = agent.state.get("page") or {}
+            if (page.get("actions") or []) or (page.get("text") or "").strip():
+                return
+            time.sleep(0.4)
+            try:
+                agent.state["page"] = agent.browser.observe(screenshot=getattr(agent, "screenshots", False))
+            except Exception:
+                pass
 
     def _pump(self, budget: int) -> None:
         if not hasattr(self.agent, "command"):
@@ -187,7 +230,7 @@ class Bridge:
             except Exception as exc:
                 if type(exc).__name__ == "StalePage":
                     stale_count += 1
-                    if stale_count >= 3:
+                    if stale_count >= 6:
                         self._emit("halt", reason="the page never settled")
                         break
                     self._emit("stale", reason="page still changing; looking again")
@@ -221,7 +264,7 @@ class Bridge:
             except Exception as exc:
                 if type(exc).__name__ == "StalePage":
                     stale_count += 1
-                    if stale_count >= 3:
+                    if stale_count >= 6:
                         if self.vision_enabled and not self._vision_used and self._vision_click(decision, agent.state.get("page") or {}):
                             self._vision_used = True
                             stale_count = 0
@@ -229,6 +272,7 @@ class Bridge:
                         self._emit("halt", reason="the page kept changing before any action landed")
                         break
                     self._emit("stale", reason="page changed before acting; looking again")
+                    time.sleep(0.2)
                     continue
                 if isinstance(exc, ValueError):
                     self._emit("halt", reason=str(exc))

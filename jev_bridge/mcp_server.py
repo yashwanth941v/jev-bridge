@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from .bridge import Bridge
+from .browser_boot import browser_reachable, ensure_browser
 from .config import Settings, load_env, thinking_body
 from .llm import ChatLLM
 from .takeover import command_takeover, llm_takeover
@@ -85,64 +86,6 @@ def _llm(settings: Settings, *, thinking: str, max_tokens: int | None = None) ->
     )
 
 
-def _browser_reachable(settings: Settings) -> dict:
-    import httpx
-
-    url = settings.cdp_url or "http://127.0.0.1:9222"
-    try:
-        response = httpx.get(url.rstrip("/") + "/json/version", timeout=3.0)
-        if response.status_code == 200:
-            return {"reachable": True, "url": url, "browser": response.json().get("Browser", "")}
-        return {"reachable": False, "url": url, "status": response.status_code}
-    except Exception as exc:
-        return {"reachable": False, "url": url, "error": type(exc).__name__}
-
-
-BROWSER_APPS = [
-    "Helium",
-    "Google Chrome",
-    "Chromium",
-    "Google Chrome Canary",
-    "Brave Browser",
-    "Microsoft Edge",
-]
-
-
-def _start_browser(settings: Settings) -> dict:
-    """Best effort: open a Chromium with the debug port. Never raises."""
-    import subprocess
-    import time
-
-    if sys.platform != "darwin":
-        return {"started": False, "reason": "automatic browser start is macOS only; start one with --remote-debugging-port=9222"}
-
-    url = (settings.cdp_url or "http://127.0.0.1:9222").rstrip("/")
-    port = url.rsplit(":", 1)[-1] if ":" in url else "9222"
-    for name in BROWSER_APPS:
-        app = "/Applications/" + name + ".app"
-        if not Path(app).exists():
-            continue
-        try:
-            subprocess.run(
-                ["open", "-a", app, "--args", "--remote-debugging-port=" + port],
-                check=False,
-                capture_output=True,
-                timeout=15,
-            )
-        except Exception as exc:
-            return {"started": False, "app": name, "reason": type(exc).__name__}
-        for _ in range(10):
-            time.sleep(1)
-            if _browser_reachable(settings).get("reachable"):
-                return {"started": True, "app": name}
-        return {
-            "started": False,
-            "app": name,
-            "reason": "no debug port appeared; it may already be running. Quit it and retry, or start it with --remote-debugging-port=" + port,
-        }
-    return {"started": False, "reason": "no Chromium browser found in /Applications"}
-
-
 def check_setup(_args: dict) -> dict:
     load_env()
     settings = Settings.from_env()
@@ -156,7 +99,7 @@ def check_setup(_args: dict) -> dict:
     return {
         "ready": not problems,
         "problems": problems,
-        "browser": _browser_reachable(settings),
+        "browser": browser_reachable(settings),
         "fast_driver": "jev",
         "supervisor": settings.supervisor_model,
         "versions": versions,
@@ -176,9 +119,9 @@ def complete_web_task(args: dict) -> dict:
     if problems:
         return {"passed": False, "error": "not configured", "problems": problems}
 
-    reachable = _browser_reachable(settings)
+    reachable = browser_reachable(settings)
     if not reachable.get("reachable"):
-        started = _start_browser(settings)
+        started = ensure_browser(settings)
         if not started.get("started"):
             return {
                 "passed": False,
