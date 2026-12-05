@@ -10,17 +10,20 @@ if ! command -v uv >/dev/null 2>&1; then
   exit 1
 fi
 
-echo "python: creating the environment"
-uv venv --python 3.12
-uv pip install -e .
+if [ -d .venv ]; then
+  echo "python: reusing the existing environment"
+else
+  echo "python: creating the environment"
+  uv venv --python 3.12
+fi
+uv pip install --python .venv/bin/python -e .
 
 if [ ! -f .env ]; then
   cp .env.example .env
   echo "env: created .env from the example"
 fi
 
-port=$BROWSER_PORT
-if [ -z "$port" ]; then port=9222; fi
+port=${BROWSER_PORT:-9222}
 
 listening() { curl -s --max-time 2 "http://127.0.0.1:$port/json/version" >/dev/null 2>&1; }
 
