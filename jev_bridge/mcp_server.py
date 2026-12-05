@@ -98,6 +98,51 @@ def _browser_reachable(settings: Settings) -> dict:
         return {"reachable": False, "url": url, "error": type(exc).__name__}
 
 
+BROWSER_APPS = [
+    "Helium",
+    "Google Chrome",
+    "Chromium",
+    "Google Chrome Canary",
+    "Brave Browser",
+    "Microsoft Edge",
+]
+
+
+def _start_browser(settings: Settings) -> dict:
+    """Best effort: open a Chromium with the debug port. Never raises."""
+    import subprocess
+    import time
+
+    if sys.platform != "darwin":
+        return {"started": False, "reason": "automatic browser start is macOS only; start one with --remote-debugging-port=9222"}
+
+    url = (settings.cdp_url or "http://127.0.0.1:9222").rstrip("/")
+    port = url.rsplit(":", 1)[-1] if ":" in url else "9222"
+    for name in BROWSER_APPS:
+        app = "/Applications/" + name + ".app"
+        if not Path(app).exists():
+            continue
+        try:
+            subprocess.run(
+                ["open", "-a", app, "--args", "--remote-debugging-port=" + port],
+                check=False,
+                capture_output=True,
+                timeout=15,
+            )
+        except Exception as exc:
+            return {"started": False, "app": name, "reason": type(exc).__name__}
+        for _ in range(10):
+            time.sleep(1)
+            if _browser_reachable(settings).get("reachable"):
+                return {"started": True, "app": name}
+        return {
+            "started": False,
+            "app": name,
+            "reason": "no debug port appeared; it may already be running. Quit it and retry, or start it with --remote-debugging-port=" + port,
+        }
+    return {"started": False, "reason": "no Chromium browser found in /Applications"}
+
+
 def check_setup(_args: dict) -> dict:
     load_env()
     settings = Settings.from_env()
@@ -130,6 +175,18 @@ def complete_web_task(args: dict) -> dict:
     problems = settings.problems()
     if problems:
         return {"passed": False, "error": "not configured", "problems": problems}
+
+    reachable = _browser_reachable(settings)
+    if not reachable.get("reachable"):
+        started = _start_browser(settings)
+        if not started.get("started"):
+            return {
+                "passed": False,
+                "error": "browser not reachable",
+                "browser": reachable,
+                "start": started,
+                "hint": "Ask the user to quit their browser, then retry; a running browser ignores the debug flag.",
+            }
 
     verifier_llm = _llm(settings, thinking=settings.supervisor_thinking, max_tokens=settings.supervisor_max_tokens)
     takeover_llm = _llm(settings, thinking=settings.takeover_thinking)
