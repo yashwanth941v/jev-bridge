@@ -55,6 +55,21 @@ a Chromium browser.
 It prints each fast step, each verification, any handover, and a final JSON
 verdict. Exit code 0 means verified, 1 means not verified.
 
+## Writing the goal
+
+Name the finish line, never the method. This works:
+
+    --goal "Select Space Black, the M6 chip, 32GB unified memory and 1TB storage.
+            Stop when all four are visibly selected. Do not add to bag."
+
+This does not:
+
+    --goal "...the options are further down the page, scroll to reach them"
+
+The second made the fast driver keep scrolling past a colour swatch that was
+already on screen. Describe what must be true at the end, not where to look or
+how to move.
+
 ## Hand it to your own agent
 
     jev-bridge run --url ... --goal ... \
