@@ -208,7 +208,7 @@ Offline tests (no keys, no browser):
 The repo is self-contained: code, tests, install.sh, .env.example, uv.lock.
 uv.lock pins the exact jev-ultrafast commit, so two machines run the same thing.
 
-    git clone <repo> jev-bridge
+    git clone https://github.com/yashwanth941v/jev-bridge.git jev-bridge
     cd jev-bridge
     ./install.sh
 
@@ -217,7 +217,7 @@ their browser. Keys are never shared, and .env is git-ignored.
 
 To install it as a command instead of a checkout:
 
-    uv tool install "git+<repo>"
+    uv tool install "git+https://github.com/yashwanth941v/jev-bridge.git"
 
 ## Updates
 
