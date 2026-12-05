@@ -84,3 +84,10 @@ config under mcp.servers:
 The 600000 ms timeout is required; the default is 5 seconds and kills real tasks.
 Restart the app after editing. Then use complete_web_task and check_setup instead
 of the CLI, and do not drive the browser yourself.
+
+## 8. If the browser is already open
+
+The tool starts a Chromium when none is listening, but it cannot add a debug
+port to an already running browser. When it reports that, ask the user for
+permission, quit the browser (macOS: osascript -e 'quit app "Helium"'), then call
+complete_web_task again. It will relaunch with the port.
